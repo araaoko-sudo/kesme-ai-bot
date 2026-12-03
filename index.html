@@ -1,1 +1,166 @@
+<!DOCTYPE html>
+<html lang="ky">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kesme AI — Telegram Mini App</title>
+  <script src="https://telegram.org"></script>
+  <script src="https://tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            'primary': '#005C55',
+            'on-primary': '#FFFFFF',
+            'primary-container': '#0F766E',
+            'background': '#F7F9FB',
+            'surface': '#F7F9FB',
+            'surface-container-lowest': '#FFFFFF',
+            'surface-container-low': '#F2F4F6',
+            'on-surface': '#191C1E',
+            'surface-variant': '#D9E5E2',
+            'on-surface-variant': '#3E4947',
+            'outline-variant': '#BDC9C6',
+          }
+        }
+      }
+    }
+  </script>
+  <link href="https://googleapis.com" rel="stylesheet">
+  <link href="https://googleapis.com" rel="stylesheet">
+</head>
+<body class="bg-surface text-on-surface font-sans antialiased">
+  <div class="min-h-screen max-w-md mx-auto bg-surface flex flex-col justify-between pb-24">
 
+    <header class="sticky top-0 z-20 bg-surface-container-lowest border-b border-outline-variant px-4 py-3 flex items-center justify-between">
+      <button type="button" onclick="tg.close()" class="text-sm font-semibold text-primary">Жабуу</button>
+      <div class="flex flex-col items-center">
+        <div class="flex items-center gap-1">
+          <span class="font-bold text-base">Kesme AI</span>
+          <span class="material-symbols-outlined text-sm text-primary" style="font-variation-settings: 'FILL' 1;">verified</span>
+        </div>
+        <span class="font-mono text-xs text-on-surface-variant">мини-тиркеме</span>
+      </div>
+      <div class="w-8"></div>
+    </header>
+
+    <main class="flex-1 px-4 pt-4 flex flex-col gap-4">
+      <section class="rounded-lg bg-surface-container-lowest border border-outline-variant p-3 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div id="user-avatar" class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center font-bold">К</div>
+          <div class="flex flex-col">
+            <span id="user-name" class="font-semibold text-sm">Салам, Досум!</span>
+            <span class="text-xs text-on-surface-variant">Видео даяр болгондо чатка келет</span>
+          </div>
+        </div>
+        <span class="px-2 py-1 rounded-full bg-surface-variant text-primary font-mono text-xs">5 лимит</span>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="font-semibold text-sm">Монтаж түрүн тандаңыз</h2>
+        <div class="grid grid-cols-3 gap-2">
+          <button type="button" onclick="selectPreset(this, 'Reels Тренд (9:16)')" class="preset-card p-2 rounded-md border-2 border-primary bg-surface-variant flex flex-col items-start gap-1 text-left">
+            <span class="material-symbols-outlined text-base text-primary">bolt</span>
+            <span class="text-xs font-medium">Reels Тренд</span>
+            <span class="font-mono text-xs text-primary">9:16</span>
+          </button>
+          <button type="button" onclick="selectPreset(this, 'Жарнама (1:1)')" class="preset-card p-2 rounded-md border border-outline-variant bg-surface-container-lowest flex flex-col items-start gap-1 text-left">
+            <span class="material-symbols-outlined text-base text-on-surface-variant">campaign</span>
+            <span class="text-xs font-medium">Жарнама</span>
+            <span class="font-mono text-xs text-on-surface-variant">1:1</span>
+          </button>
+          <button type="button" onclick="selectPreset(this, 'YouTube Влог (16:9)')" class="preset-card p-2 rounded-md border border-outline-variant bg-surface-container-lowest flex flex-col items-start gap-1 text-left">
+            <span class="material-symbols-outlined text-base text-on-surface-variant">videocam</span>
+            <span class="text-xs font-medium">YouTube</span>
+            <span class="font-mono text-xs text-on-surface-variant">16:9</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+          <h2 class="font-semibold text-sm">Фото жана видеолор</h2>
+          <span id="file-count" class="font-mono text-xs text-on-surface-variant">0 тандалды</span>
+        </div>
+        <div class="rounded-lg border border-dashed border-primary bg-surface-container-lowest p-3 flex flex-col gap-2">
+          <input type="file" id="media-input" multiple accept="image/*,video/*" class="hidden" onchange="updateFiles(this)">
+          <button type="button" onclick="document.getElementById('media-input').click()" class="w-full py-3 rounded border border-outline-variant bg-surface-container-low text-primary flex items-center justify-center gap-2 font-medium text-sm">
+            <span class="material-symbols-outlined">add_photo_alternate</span>
+            Галереядан тандоо
+          </button>
+          <p id="file-names" class="text-xs text-on-surface-variant">Телеграм галереясынан 10го чейин фото же видео тандай аласыз.</p>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <h2 class="font-semibold text-sm">AIга буйрук</h2>
+        <textarea id="tg-prompt-box" rows="3" class="w-full rounded-lg bg-surface-container-lowest border border-outline-variant p-3 text-sm focus:border-primary focus:ring-0">Көп просмотр чогулта турган динамикалуу Reels жаса, битке туура кес, кыргызча субтитр кош.</textarea>
+        <div class="flex flex-wrap items-center gap-1">
+          <button type="button" onclick="appendTag('Тренд музыка кош')" class="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-variant text-xs">+ Тренд музыка</button>
+          <button type="button" onclick="appendTag('Чоң субтитр')" class="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-variant text-xs">+ Чоң субтитр</button>
+          <button type="button" onclick="appendTag('Тез өтүүлөр')" class="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-variant text-xs">+ Тез өтүүлөр</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-surface-container-lowest border-t border-outline-variant px-4 py-3">
+      <button id="tg-main-btn" type="button" onclick="submitToBot()" class="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded bg-primary text-on-primary font-semibold text-sm">
+        <span class="material-symbols-outlined text-base">auto_awesome</span>
+        <span id="tg-main-btn-text">Монтажды баштоо</span>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.expand();
+
+    let selectedFormat = 'Reels Тренд (9:16)';
+    let fileCount = 0;
+
+    if (tg.initDataUnsafe && tg.initDataUnsafe.user) {
+      const firstName = tg.initDataUnsafe.user.first_name;
+      document.getElementById('user-name').textContent = `Салам, ${firstName}!`;
+      document.getElementById('user-avatar').textContent = firstName[0].toUpperCase();
+    }
+
+    function selectPreset(btn, label) {
+      selectedFormat = label;
+      document.querySelectorAll('.preset-card').forEach((card) => {
+        card.classList.remove('border-2', 'border-primary', 'bg-surface-variant');
+        card.classList.add('border', 'border-outline-variant', 'bg-surface-container-lowest');
+      });
+      btn.classList.remove('border', 'border-outline-variant', 'bg-surface-container-lowest');
+      btn.classList.add('border-2', 'border-primary', 'bg-surface-variant');
+    }
+
+    function updateFiles(input) {
+      fileCount = input.files.length;
+      document.getElementById('file-count').textContent = `${fileCount} тандалды`;
+      if (fileCount > 0) {
+        document.getElementById('file-names').textContent = `${fileCount} файл даярдалды.`;
+      }
+    }
+
+    function appendTag(tag) {
+      const box = document.getElementById('tg-prompt-box');
+      const current = box.value.trim();
+      if (!current.includes(tag)) {
+        box.value = current ? current + ' ' + tag + '.' : tag;
+      }
+    }
+
+    function submitToBot() {
+      const promptText = document.getElementById('tg-prompt-box').value;
+      const data = JSON.stringify({
+        format: selectedFormat,
+        files: fileCount,
+        prompt: promptText
+      });
+      tg.sendData(data);
+    }
+  </script>
+</body>
+  </html>
+  
