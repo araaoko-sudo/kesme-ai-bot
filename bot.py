@@ -1,49 +1,88 @@
 import os
-import json
 import threading
-from flask import Flask, send_file
+from flask import Flask
 import telebot
-from telebot.types import ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
-WEB_APP_URL = "https://kesme-ai-bot.onrender.com"
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
+# Колдонуучулардын тандаган маалыматтарын убактылуу сактоо:
+user_orders = {}
+
+# 1. /start басылганда чаттын ичинде баскычтар чыгат:
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
-    markup = ReplyKeyboardMarkup(resize_keyboard=True)
-    web_app = WebAppInfo(url=WEB_APP_URL)
-    btn = KeyboardButton(text="🎬 Kesme AI ачуу", web_app=web_app)
-    markup.add(btn)
-    
+    markup = InlineKeyboardMarkup(row_width=2)
+    btn1 = InlineKeyboardButton("📱 Reels Тренд (9:16)", callback_data="fmt_Reels Тренд (9:16)")
+    btn2 = InlineKeyboardButton("📢 Жарнама (1:1)", callback_data="fmt_Жарнама (1:1)")
+    btn3 = InlineKeyboardButton("▶️ YouTube Влог (16:9)", callback_data="fmt_YouTube Влог (16:9)")
+    markup.add(btn1, btn2, btn3)
+
     bot.send_message(
         message.chat.id,
-        "Салам! Видео монтаждоо үчүн төмөнкү **Kesme AI ачуу** баскычын басыңыз 👇",
+        "👋 **Салам! Kesme AI ботуна кош келиңиз!**\n\n🎬 Монтаж түрүн тандаңыз:",
         reply_markup=markup,
         parse_mode="Markdown"
     )
 
-@bot.message_handler(content_types=['web_app_data'])
-def handle_web_app_data(message):
-    data = json.loads(message.web_app_data.data)
-    format_type = data.get('format', 'Белгисиз')
-    files_count = data.get('files', 0)
-    prompt_text = data.get('prompt', '')
+# 2. Баскыч басылганда эмне болот:
+@bot.callback_query_handler(func=lambda call: call.data.startswith("fmt_"))
+def handle_format_choice(call):
+    chosen_format = call.data.replace("fmt_", "")
+    user_orders[call.message.chat.id] = {"format": chosen_format}
+
+    bot.answer_callback_query(call.id)
+    bot.edit_message_text(
+        chat_id=call.message.chat.id,
+        message_id=call.message.message_id,
+        text=f"✅ Тандалды: **{chosen_format}**\n\n📹 Эми монтаждала турган **видео же сүрөттү** ушул чатка жөнөтүңүз:",
+        parse_mode="Markdown"
+    )
+
+# 3. Колдонуучу видео же сүрөт жөнөткөндө:
+@bot.message_handler(content_types=['video', 'photo'])
+def handle_media(message):
+    chat_id = message.chat.id
+    if chat_id not in user_orders:
+        user_orders[chat_id] = {"format": "Reels Тренд (9:16)"}
+
+    user_orders[chat_id]["media_received"] = True
+    bot.send_message(
+        chat_id,
+        "👍 **Видео кабыл алынды!**\n\n✍️ Эми **AIга буйрук** жазыңыз (мисалы: *«Битке туура кес, кыргызча субтитр кош»*):",
+        parse_mode="Markdown"
+    )
+
+# 4. Колдонуучу AIга буйрук (текст) жазганда:
+@bot.message_handler(func=lambda message: True)
+def handle_prompt(message):
+    chat_id = message.chat.id
+    order = user_orders.get(chat_id, {"format": "Reels Тренд (9:16)"})
 
     reply_text = (
-        f"✅ **Заказ кабыл алынды!**\n\n"
-        f"📐 **Формат:** {format_type}\n"
-        f"📁 **Файлдар саны:** {files_count}\n"
-        f"🤖 **AI буйрук:** {prompt_text}\n\n"
+        f"🚀 **Заказ ишке кирди!**\n\n"
+        f"📐 **Формат:** {order['format']}\n"
+        f"🤖 **AI буйрук:** {message.text}\n\n"
         f"⏳ *Видео иштелип жатат, даяр болгондо ушул чатка жиберем!*"
     )
-    bot.send_message(message.chat.id, reply_text, parse_mode="Markdown")
+    
+    # Жаңы заказ үчүн баскыч кошуу:
+    markup = InlineKeyboardMarkup()
+    markup.add(InlineKeyboardButton("🔄 Жаңы монтаж баштоо", callback_data="restart"))
+    
+    bot.send_message(chat_id, reply_text, reply_markup=markup, parse_mode="Markdown")
+
+@bot.callback_query_handler(func=lambda call: call.data == "restart")
+def restart_bot(call):
+    bot.answer_callback_query(call.id)
+    send_welcome(call.message)
 
 @app.route('/')
 def home():
-    return send_file('index.html')
+    return "Kesme AI бот иштеп жатат!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
