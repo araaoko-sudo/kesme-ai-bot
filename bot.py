@@ -36,7 +36,6 @@ def reset_order(chat_id):
         "audio": None
     }
 
-# Субтитр жана Обложка дизайнын жасоо:
 def create_overlay(text, style, width, height, output_png):
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -59,13 +58,13 @@ def create_overlay(text, style, width, height, output_png):
 
     if "Обложка" in style:
         start_y = (height - total_h) // 2
-        bg_color = (220, 38, 38, 220)  # Кызыл-тренд обложка
+        bg_color = (220, 38, 38, 220)
     elif "Жарнама" in style:
         start_y = int(height * 0.70) - (total_h // 2)
-        bg_color = (0, 92, 85, 220)    # Жашыл-бизнес фону
+        bg_color = (0, 92, 85, 220)
     else:
         start_y = int(height * 0.74) - (total_h // 2)
-        bg_color = (0, 0, 0, 185)      # Кара-классикалык фон
+        bg_color = (0, 0, 0, 185)
 
     for i, line in enumerate(wrapped_lines):
         bbox = draw.textbbox((0, 0), line, font=font)
@@ -83,7 +82,6 @@ def create_overlay(text, style, width, height, output_png):
 
     img.save(output_png, "PNG")
 
-# Профессионалдык монтаж кыймылдаткычы (Zoom-in, Музыка, Түс коррекция, Субтитр):
 def process_video_task(chat_id, order_snapshot, user_text):
     folder = get_user_folder(chat_id)
     output_path = os.path.join(folder, "kesme_pro_final.mp4")
@@ -104,7 +102,6 @@ def process_video_task(chat_id, order_snapshot, user_text):
     if per_clip_sec < 1.2:
         per_clip_sec = 1.2
 
-    # Стилге жараша түс коррекциясы:
     color_effect = ""
     if "Тренд" in style:
         color_effect = ",eq=contrast=1.08:saturation=1.25"
@@ -120,7 +117,6 @@ def process_video_task(chat_id, order_snapshot, user_text):
             part_mp4 = os.path.join(folder, f"part_{idx}.mp4")
 
             if item["type"] == "photo":
-                # Сүрөттөргө жандуу Zoom-in (жакындатуу) кыймылын кошуу:
                 frames = int(per_clip_sec * 30)
                 vf_filter = (
                     f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,"
@@ -162,7 +158,6 @@ def process_video_task(chat_id, order_snapshot, user_text):
             "-i", concat_txt, "-c", "copy", merged_mp4
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
-        # Эгер кардар музыка жөнөткөн болсо, аны кошуу:
         current_video = merged_mp4
         if audio_path and os.path.exists(audio_path):
             with_music_mp4 = os.path.join(folder, "with_music.mp4")
@@ -173,7 +168,6 @@ def process_video_task(chat_id, order_snapshot, user_text):
             ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             current_video = with_music_mp4
 
-        # Текст же Обложка кошуу:
         clean_text = user_text.strip()
         if clean_text and clean_text != "-":
             sub_png = os.path.join(folder, "overlay.png")
@@ -216,7 +210,6 @@ def process_video_task(chat_id, order_snapshot, user_text):
     finally:
         reset_order(chat_id)
 
-# 1-КАДАМ: Платформаны тандоо
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     reset_order(message.chat.id)
@@ -236,7 +229,6 @@ def send_welcome(message):
         parse_mode="Markdown"
     )
 
-# 2-КАДАМ: Узактыгын тандоо
 @bot.callback_query_handler(func=lambda call: call.data.startswith("plat_"))
 def choose_platform(call):
     chat_id = call.message.chat.id
@@ -257,4 +249,17 @@ def choose_platform(call):
     bot.answer_callback_query(call.id)
     bot.edit_message_text(
         chat_id=chat_id,
-    
+        message_id=call.message.message_id,
+        text=(
+            f"✅ Платформа: **{chosen_plat}**\n\n"
+            f"2️⃣ **Даяр видео канча секунд болушу керек?** Тандаңыз 👇"
+        ),
+        reply_markup=markup,
+        parse_mode="Markdown"
+    )
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("dur_"))
+def choose_duration(call):
+    chat_id = call.message.chat.id
+    chosen_dur = int(call.data.replace("dur_", ""))
+        
