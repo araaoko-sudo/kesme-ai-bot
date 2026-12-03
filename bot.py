@@ -1,6 +1,12 @@
 import os
 import shutil
 import threading
+import PIL.Image
+
+# Жаңы Pillow менен эски MoviePy дос болуп иштеши үчүн атайын саптар:
+if not hasattr(PIL.Image, 'ANTIALIAS'):
+    PIL.Image.ANTIALIAS = PIL.Image.Resampling.LANCZOS
+
 from flask import Flask
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -11,7 +17,6 @@ TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
-# Колдонуучулардын файлдарын жана заказдарын сактоо:
 user_orders = {}
 TEMP_DIR = "temp_media"
 os.makedirs(TEMP_DIR, exist_ok=True)
@@ -27,7 +32,6 @@ def clear_user_data(chat_id):
         shutil.rmtree(folder)
     user_orders[chat_id] = {"format": "Reels Тренд (9:16)", "files": []}
 
-# Форматка жараша өлчөмдү тууралоо (9:16, 1:1, 16:9):
 def fit_to_format(clip, fmt):
     if "9:16" in fmt:
         target_w, target_h = 720, 1280
@@ -36,7 +40,6 @@ def fit_to_format(clip, fmt):
     else:
         target_w, target_h = 1280, 720
 
-    # Экранга толтуруп кесүү (Crop):
     clip_ratio = clip.w / clip.h
     target_ratio = target_w / target_h
 
@@ -53,20 +56,17 @@ def fit_to_format(clip, fmt):
     )
     return clip
 
-# Видеону монтаждап жөнөтүүчү негизги функция:
 def process_video_task(chat_id, fmt, file_list, prompt_text):
     output_path = os.path.join(get_user_folder(chat_id), "kesme_ai_result.mp4")
     clips = []
     try:
         for item in file_list:
             if item["type"] == "photo":
-                # Ар бир сүрөт 2.5 секунд көрүнөт:
                 clip = ImageClip(item["path"]).set_duration(2.5)
                 clip = fit_to_format(clip, fmt)
                 clips.append(clip)
             elif item["type"] == "video":
                 clip = VideoFileClip(item["path"])
-                # Видео 5 секунддан узун болсо, эң кызыктуу 5 секундун кесип алат:
                 if clip.duration > 5:
                     clip = clip.subclip(0, 5)
                 clip = fit_to_format(clip, fmt)
@@ -86,7 +86,6 @@ def process_video_task(chat_id, fmt, file_list, prompt_text):
             logger=None
         )
 
-        # Колдонуучуга даяр видеону жөнөтүү:
         with open(output_path, "rb") as video_file:
             markup = InlineKeyboardMarkup()
             markup.add(InlineKeyboardButton("🔄 Жаңы монтаж баштоо", callback_data="restart"))
@@ -98,7 +97,6 @@ def process_video_task(chat_id, fmt, file_list, prompt_text):
                 parse_mode="Markdown"
             )
 
-        # Эс тутумду бошотуу үчүн клиптерди жабуу:
         final_video.close()
         for c in clips:
             c.close()
@@ -108,7 +106,6 @@ def process_video_task(chat_id, fmt, file_list, prompt_text):
     finally:
         clear_user_data(chat_id)
 
-# 1. /start буйругу:
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     clear_user_data(message.chat.id)
@@ -125,7 +122,6 @@ def send_welcome(message):
         parse_mode="Markdown"
     )
 
-# 2. Формат тандоо:
 @bot.callback_query_handler(func=lambda call: call.data.startswith("fmt_"))
 def handle_format_choice(call):
     chat_id = call.message.chat.id
@@ -141,7 +137,6 @@ def handle_format_choice(call):
         parse_mode="Markdown"
     )
 
-# 3. Сүрөт же видеолорду кабыл алып, серверге жүктөө:
 @bot.message_handler(content_types=['photo', 'video'])
 def handle_media(message):
     chat_id = message.chat.id
@@ -174,7 +169,6 @@ def handle_media(message):
         parse_mode="Markdown"
     )
 
-# 4. AIга буйрук жазылганда монтаж башталат:
 @bot.message_handler(func=lambda message: True)
 def handle_prompt(message):
     chat_id = message.chat.id
@@ -194,7 +188,6 @@ def handle_prompt(message):
         parse_mode="Markdown"
     )
 
-    # Монтажды өзүнчө агымда (фонунда) иштетүү:
     threading.Thread(target=process_video_task, args=(chat_id, fmt, files_copy, prompt_text)).start()
 
 @bot.callback_query_handler(func=lambda call: call.data == "restart")
@@ -213,4 +206,4 @@ def run_web():
 if __name__ == "__main__":
     threading.Thread(target=run_web).start()
     bot.infinity_polling()
-                
+        
