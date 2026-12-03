@@ -6,7 +6,7 @@ import telebot
 from telebot.types import ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 
 TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
-WEB_APP_URL = "https://onrender.com"
+WEB_APP_URL = "https://kesme-ai-bot.onrender.com"
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
