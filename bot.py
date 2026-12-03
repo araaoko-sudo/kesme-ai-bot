@@ -1,12 +1,12 @@
 import os
 import json
 import threading
-from flask import Flask
+from flask import Flask, send_file
 import telebot
 from telebot.types import ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 
 TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
-WEB_APP_URL = "https://github.io"
+WEB_APP_URL = "https://onrender.com"
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
@@ -43,7 +43,7 @@ def handle_web_app_data(message):
 
 @app.route('/')
 def home():
-    return "Kesme AI бот иштеп жатат!"
+    return send_file('index.html')
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -52,4 +52,4 @@ def run_web():
 if __name__ == "__main__":
     threading.Thread(target=run_web).start()
     bot.infinity_polling()
-  
+    
