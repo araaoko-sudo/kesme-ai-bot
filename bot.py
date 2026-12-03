@@ -1,21 +1,19 @@
 import os
 import shutil
+import subprocess
 import threading
-import PIL.Image
-
-# Жаңы Pillow менен эски MoviePy дос болуп иштеши үчүн атайын саптар:
-if not hasattr(PIL.Image, 'ANTIALIAS'):
-    PIL.Image.ANTIALIAS = PIL.Image.Resampling.LANCZOS
-
+import textwrap
 from flask import Flask
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-from moviepy.editor import VideoFileClip, ImageClip, concatenate_videoclips
+from PIL import Image, ImageDraw, ImageFont
+import imageio_ffmpeg
 
 TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
+FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 
 user_orders = {}
 TEMP_DIR = "temp_media"
@@ -26,184 +24,237 @@ def get_user_folder(chat_id):
     os.makedirs(folder, exist_ok=True)
     return folder
 
-def clear_user_data(chat_id):
+def reset_order(chat_id):
     folder = os.path.join(TEMP_DIR, str(chat_id))
     if os.path.exists(folder):
         shutil.rmtree(folder)
-    user_orders[chat_id] = {"format": "Reels Тренд (9:16)", "files": []}
+    user_orders[chat_id] = {
+        "platform": "Instagram Reels (9:16)",
+        "duration": 15,
+        "style": "Тренд / Динамикалуу",
+        "files": [],
+        "audio": None
+    }
 
-def fit_to_format(clip, fmt):
-    if "9:16" in fmt:
-        target_w, target_h = 720, 1280
-    elif "1:1" in fmt:
-        target_w, target_h = 720, 720
+# Субтитр жана Обложка дизайнын жасоо:
+def create_overlay(text, style, width, height, output_png):
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    font_size = int(width * 0.062) if "Обложка" in style else int(width * 0.052)
+    font = None
+    for font_path in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    ]:
+        if os.path.exists(font_path):
+            font = ImageFont.truetype(font_path, font_size)
+            break
+    if font is None:
+        font = ImageFont.load_default()
+
+    wrapped_lines = textwrap.wrap(text, width=20)[:4]
+    line_height = font_size + 14
+    total_h = len(wrapped_lines) * line_height
+
+    if "Обложка" in style:
+        start_y = (height - total_h) // 2
+        bg_color = (220, 38, 38, 220)  # Кызыл-тренд обложка
+    elif "Жарнама" in style:
+        start_y = int(height * 0.70) - (total_h // 2)
+        bg_color = (0, 92, 85, 220)    # Жашыл-бизнес фону
     else:
-        target_w, target_h = 1280, 720
+        start_y = int(height * 0.74) - (total_h // 2)
+        bg_color = (0, 0, 0, 185)      # Кара-классикалык фон
 
-    clip_ratio = clip.w / clip.h
-    target_ratio = target_w / target_h
+    for i, line in enumerate(wrapped_lines):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        text_w = bbox[2] - bbox[0]
+        x = (width - text_w) // 2
+        y = start_y + i * line_height
 
-    if clip_ratio > target_ratio:
-        clip = clip.resize(height=target_h)
-    else:
-        clip = clip.resize(width=target_w)
-
-    clip = clip.crop(
-        x_center=clip.w / 2,
-        y_center=clip.h / 2,
-        width=target_w,
-        height=target_h
-    )
-    return clip
-
-def process_video_task(chat_id, fmt, file_list, prompt_text):
-    output_path = os.path.join(get_user_folder(chat_id), "kesme_ai_result.mp4")
-    clips = []
-    try:
-        for item in file_list:
-            if item["type"] == "photo":
-                clip = ImageClip(item["path"]).set_duration(2.5)
-                clip = fit_to_format(clip, fmt)
-                clips.append(clip)
-            elif item["type"] == "video":
-                clip = VideoFileClip(item["path"])
-                if clip.duration > 5:
-                    clip = clip.subclip(0, 5)
-                clip = fit_to_format(clip, fmt)
-                clips.append(clip)
-
-        if not clips:
-            bot.send_message(chat_id, "❌ Монтаж үчүн файл табылган жок.")
-            return
-
-        final_video = concatenate_videoclips(clips, method="compose")
-        final_video.write_videofile(
-            output_path,
-            fps=24,
-            codec="libx264",
-            audio_codec="aac",
-            preset="ultrafast",
-            logger=None
+        pad = 16
+        draw.rounded_rectangle(
+            [x - pad, y - 8, x + text_w + pad, y + font_size + 8],
+            radius=14,
+            fill=bg_color
         )
+        draw.text((x, y), line, font=font, fill=(255, 255, 255, 255))
 
+    img.save(output_png, "PNG")
+
+# Профессионалдык монтаж кыймылдаткычы (Zoom-in, Музыка, Түс коррекция, Субтитр):
+def process_video_task(chat_id, order_snapshot, user_text):
+    folder = get_user_folder(chat_id)
+    output_path = os.path.join(folder, "kesme_pro_final.mp4")
+
+    platform = order_snapshot["platform"]
+    total_sec = order_snapshot["duration"]
+    style = order_snapshot["style"]
+    file_list = order_snapshot["files"]
+    audio_path = order_snapshot["audio"]
+
+    if "YouTube" in platform:
+        w, h = 1280, 720
+    else:
+        w, h = 720, 1280
+
+    num_files = len(file_list)
+    per_clip_sec = round(total_sec / num_files, 2)
+    if per_clip_sec < 1.2:
+        per_clip_sec = 1.2
+
+    # Стилге жараша түс коррекциясы:
+    color_effect = ""
+    if "Тренд" in style:
+        color_effect = ",eq=contrast=1.08:saturation=1.25"
+    elif "Кино" in style:
+        color_effect = ",eq=contrast=1.12:saturation=0.90:brightness=-0.03"
+    elif "Жарнама" in style:
+        color_effect = ",eq=contrast=1.06:saturation=1.15:brightness=0.02"
+
+    processed_parts = []
+
+    try:
+        for idx, item in enumerate(file_list):
+            part_mp4 = os.path.join(folder, f"part_{idx}.mp4")
+
+            if item["type"] == "photo":
+                # Сүрөттөргө жандуу Zoom-in (жакындатуу) кыймылын кошуу:
+                frames = int(per_clip_sec * 30)
+                vf_filter = (
+                    f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,"
+                    f"crop={w*2}:{h*2},"
+                    f"zoompan=z='min(zoom+0.0015,1.15)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30"
+                    f"{color_effect},format=yuv420p"
+                )
+                cmd = [
+                    FFMPEG_EXE, "-y", "-loop", "1", "-t", str(per_clip_sec),
+                    "-i", item["path"],
+                    "-f", "lavfi", "-t", str(per_clip_sec), "-i", "anullsrc=r=44100:cl=stereo",
+                    "-vf", vf_filter,
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+                    "-c:a", "aac", "-shortest", part_mp4
+                ]
+            else:
+                vf_filter = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}{color_effect},fps=30,format=yuv420p"
+                cmd = [
+                    FFMPEG_EXE, "-y", "-t", str(per_clip_sec),
+                    "-i", item["path"],
+                    "-f", "lavfi", "-t", str(per_clip_sec), "-i", "anullsrc=r=44100:cl=stereo",
+                    "-vf", vf_filter,
+                    "-map", "0:v:0", "-map", "0:a?:0", "-map", "1:a:0",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+                    "-c:a", "aac", "-shortest", part_mp4
+                ]
+
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            processed_parts.append(part_mp4)
+
+        concat_txt = os.path.join(folder, "concat_list.txt")
+        with open(concat_txt, "w") as f:
+            for p in processed_parts:
+                f.write(f"file '{os.path.abspath(p)}'\n")
+
+        merged_mp4 = os.path.join(folder, "merged.mp4")
+        subprocess.run([
+            FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0",
+            "-i", concat_txt, "-c", "copy", merged_mp4
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+        # Эгер кардар музыка жөнөткөн болсо, аны кошуу:
+        current_video = merged_mp4
+        if audio_path and os.path.exists(audio_path):
+            with_music_mp4 = os.path.join(folder, "with_music.mp4")
+            subprocess.run([
+                FFMPEG_EXE, "-y", "-i", current_video, "-i", audio_path,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-shortest", with_music_mp4
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            current_video = with_music_mp4
+
+        # Текст же Обложка кошуу:
+        clean_text = user_text.strip()
+        if clean_text and clean_text != "-":
+            sub_png = os.path.join(folder, "overlay.png")
+            create_overlay(clean_text, style, w, h, sub_png)
+            if "Обложка" in style:
+                overlay_filter = "[0:v][1:v]overlay=0:0:enable='between(t,0,3)'"
+            else:
+                overlay_filter = "[0:v][1:v]overlay=0:0"
+
+            subprocess.run([
+                FFMPEG_EXE, "-y", "-i", current_video, "-i", sub_png,
+                "-filter_complex", overlay_filter,
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                "-c:a", "copy", output_path
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        else:
+            output_path = current_video
+
+        music_status = "✅ Кошулду" if audio_path else "Түп нуска"
         with open(output_path, "rb") as video_file:
             markup = InlineKeyboardMarkup()
-            markup.add(InlineKeyboardButton("🔄 Жаңы монтаж баштоо", callback_data="restart"))
+            markup.add(InlineKeyboardButton("🔄 Жаңы видео жасоо", callback_data="restart"))
             bot.send_video(
                 chat_id,
                 video_file,
-                caption=f"✨ **Сиздин видеоңуз даяр!**\n📐 Формат: {fmt}\n🤖 Буйрук: {prompt_text}",
+                caption=(
+                    f"🎬 **Kesme AI Pro Studio — Видео даяр!**\n\n"
+                    f"📲 **Платформа:** {platform}\n"
+                    f"⏱ **Узактыгы:** {total_sec} секунд\n"
+                    f"🎨 **Стиль:** {style}\n"
+                    f"🎵 **Музыка:** {music_status}\n"
+                    f"💬 **Текст:** {clean_text}"
+                ),
                 reply_markup=markup,
                 parse_mode="Markdown"
             )
 
-        final_video.close()
-        for c in clips:
-            c.close()
-
     except Exception as e:
-        bot.send_message(chat_id, f"⚠️ Монтаж учурунда ката кетти: {str(e)}")
+        bot.send_message(chat_id, f"⚠️ Ката кетти: {str(e)}\nКайра /start басып көрүңүз.")
     finally:
-        clear_user_data(chat_id)
+        reset_order(chat_id)
 
+# 1-КАДАМ: Платформаны тандоо
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
-    clear_user_data(message.chat.id)
+    reset_order(message.chat.id)
     markup = InlineKeyboardMarkup(row_width=2)
-    btn1 = InlineKeyboardButton("📱 Reels Тренд (9:16)", callback_data="fmt_Reels Тренд (9:16)")
-    btn2 = InlineKeyboardButton("📢 Жарнама (1:1)", callback_data="fmt_Жарнама (1:1)")
-    btn3 = InlineKeyboardButton("▶️ YouTube Влог (16:9)", callback_data="fmt_YouTube Влог (16:9)")
-    markup.add(btn1, btn2, btn3)
+    markup.add(
+        InlineKeyboardButton("🎵 TikTok (9:16)", callback_data="plat_TikTok (9:16)"),
+        InlineKeyboardButton("📸 Instagram Reels (9:16)", callback_data="plat_Instagram Reels (9:16)"),
+        InlineKeyboardButton("▶️ YouTube Влог (16:9)", callback_data="plat_YouTube Влог (16:9)"),
+        InlineKeyboardButton("📱 Статус / Shorts (9:16)", callback_data="plat_Статус / Shorts (9:16)")
+    )
 
     bot.send_message(
         message.chat.id,
-        "👋 **Салам! Kesme AI чыныгы видео монтаж ботуна кош келиңиз!**\n\n🎬 Монтаж түрүн тандаңыз:",
+        "👋 **Салам! Kesme AI Pro Studio ботуна кош келиңиз!**\n\n"
+        "1️⃣ **Видео кайсы социалдык тармак үчүн даярдалат?** Тандаңыз 👇",
         reply_markup=markup,
         parse_mode="Markdown"
     )
 
-@bot.callback_query_handler(func=lambda call: call.data.startswith("fmt_"))
-def handle_format_choice(call):
+# 2-КАДАМ: Узактыгын тандоо
+@bot.callback_query_handler(func=lambda call: call.data.startswith("plat_"))
+def choose_platform(call):
     chat_id = call.message.chat.id
-    clear_user_data(chat_id)
-    chosen_format = call.data.replace("fmt_", "")
-    user_orders[chat_id]["format"] = chosen_format
+    if chat_id not in user_orders:
+        reset_order(chat_id)
+
+    chosen_plat = call.data.replace("plat_", "")
+    user_orders[chat_id]["platform"] = chosen_plat
+
+    markup = InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        InlineKeyboardButton("⚡ 10 секунд (Кыска)", callback_data="dur_10"),
+        InlineKeyboardButton("🔥 15 секунд (Тренд)", callback_data="dur_15"),
+        InlineKeyboardButton("🎬 30 секунд (Орточо)", callback_data="dur_30"),
+        InlineKeyboardButton("🎞 60 секунд (Толук)", callback_data="dur_60")
+    )
 
     bot.answer_callback_query(call.id)
     bot.edit_message_text(
         chat_id=chat_id,
-        message_id=call.message.message_id,
-        text=f"✅ Тандалды: **{chosen_format}**\n\n📹 Эми монтаждала турган **сүрөт же видеолорду** (1ден 10го чейин) жөнөтүңүз. Баарын жөнөтүп бүткөндөн кийин **AIга буйрук** жазыңыз:",
-        parse_mode="Markdown"
-    )
-
-@bot.message_handler(content_types=['photo', 'video'])
-def handle_media(message):
-    chat_id = message.chat.id
-    if chat_id not in user_orders:
-        clear_user_data(chat_id)
-
-    folder = get_user_folder(chat_id)
-    idx = len(user_orders[chat_id]["files"]) + 1
-
-    if message.content_type == 'photo':
-        file_info = bot.get_file(message.photo[-1].file_id)
-        downloaded = bot.download_file(file_info.file_path)
-        file_path = os.path.join(folder, f"img_{idx}.jpg")
-        with open(file_path, "wb") as f:
-            f.write(downloaded)
-        user_orders[chat_id]["files"].append({"type": "photo", "path": file_path})
-
-    elif message.content_type == 'video':
-        file_info = bot.get_file(message.video.file_id)
-        downloaded = bot.download_file(file_info.file_path)
-        file_path = os.path.join(folder, f"vid_{idx}.mp4")
-        with open(file_path, "wb") as f:
-            f.write(downloaded)
-        user_orders[chat_id]["files"].append({"type": "video", "path": file_path})
-
-    count = len(user_orders[chat_id]["files"])
-    bot.reply_to(
-        message,
-        f"📥 **{count}-файл кабыл алынды!**\nДагы кошсоңуз болот, же бүтсөңүз **AIга буйрук** жазыңыз (мисалы: *«Динамикалуу Reels жаса»*):",
-        parse_mode="Markdown"
-    )
-
-@bot.message_handler(func=lambda message: True)
-def handle_prompt(message):
-    chat_id = message.chat.id
-    order = user_orders.get(chat_id)
-
-    if not order or not order["files"]:
-        bot.send_message(chat_id, "⚠️ Адегенде монтаждала турган **сүрөт же видео** жөнөтүңүз! Же /start басыңыз.", parse_mode="Markdown")
-        return
-
-    fmt = order["format"]
-    files_copy = list(order["files"])
-    prompt_text = message.text
-
-    bot.send_message(
-        chat_id,
-        f"⚙️ **Монтаж башталды!** ({len(files_copy)} файл бириктирилип жатат)\n⏳ *Болжол менен 15-30 секунд күтө туруңуз...*",
-        parse_mode="Markdown"
-    )
-
-    threading.Thread(target=process_video_task, args=(chat_id, fmt, files_copy, prompt_text)).start()
-
-@bot.callback_query_handler(func=lambda call: call.data == "restart")
-def restart_bot(call):
-    bot.answer_callback_query(call.id)
-    send_welcome(call.message)
-
-@app.route('/')
-def home():
-    return "Kesme AI Video Engine иштеп жатат!"
-
-def run_web():
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
-
-if __name__ == "__main__":
-    threading.Thread(target=run_web).start()
-    bot.infinity_polling()
-        
+    
