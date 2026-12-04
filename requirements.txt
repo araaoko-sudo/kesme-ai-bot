@@ -1,5 +1,6 @@
 pyTelegramBotAPI
 flask
-moviepy==1.0.3
 imageio-ffmpeg
 Pillow
+edge-tts
+google-genai
