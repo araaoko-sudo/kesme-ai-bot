@@ -1,14 +1,20 @@
-import os, shutil, subprocess, threading, textwrap
+import os, shutil, subprocess, threading, asyncio, textwrap, json
 from flask import Flask
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
+import edge_tts
+from google import genai
 
-TOKEN = "9297510607:AAHd5MWb9GBIWGWLmOlmXLA3WmASgLIDfFc"
+TOKEN = os.environ.get("BOT_TOKEN", "")
+GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
+
+
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+ai_client = genai.Client(api_key=GEMINI_KEY)
 orders = {}
 os.makedirs("tmp", exist_ok=True)
 
@@ -16,78 +22,97 @@ def reset(cid):
     p = f"tmp/{cid}"
     if os.path.exists(p): shutil.rmtree(p)
     os.makedirs(p, exist_ok=True)
-    orders[cid] = {"plat": "Instagram Reels (9:16)", "dur": 15, "sty": "Тренд", "files": [], "aud": None}
+    orders[cid] = {"plat": "Instagram Reels (9:16)", "dur": 15, "voice": "ru-RU-DmitryNeural", "files": []}
 
-def has_audio(path):
-    res = subprocess.run([FFMPEG, "-i", path], capture_output=True, text=True)
-    return "Audio:" in res.stderr
+def generate_ai_script(topic, sec):
+    prompt = (
+        f"Сен кесипкөй Reels/TikTok сценаристсиң. Тема: '{topic}'. "
+        f"Видеонун узактыгы: {sec} секунд. Текстти тема кайсы тилде болсо ошол тилде (кыргызча же орусча), "
+        f"кыска, эмоциялуу, 3 бөлүккө бөлүп жаз (1-бөлүк: Кызыктыруучу башталыш, 2-бөлүк: Негизги мааниси, 3-бөлүк: Жыйынтык/Чакырык). "
+        f"Жоопту ТАЗА JSON форматында гана бер: {{\"parts\": [\"1-сүйлөм\", \"2-сүйлөм\", \"3-сүйлөм\"]}}. Башка эч нерсе жазба."
+    )
+    try:
+        resp = ai_client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        raw = resp.text.strip().replace("```json", "").replace("```", "").strip()
+        data = json.loads(raw)
+        return data.get("parts", [topic])
+    except Exception:
+        return [topic]
 
-def make_png(text, sty, w, h, out):
+def generate_voiceover(full_text, voice_name, out_mp3):
+    async def _tts():
+        communicate = edge_tts.Communicate(full_text, voice_name)
+        await communicate.save(out_mp3)
+    asyncio.run(_tts())
+
+def make_sub_png(text, w, h, out_png):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    fs = int(w * 0.06) if "Обложка" in sty else int(w * 0.05)
+    fs = int(w * 0.055)
     font = ImageFont.load_default()
     for fp in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]:
         if os.path.exists(fp):
             font = ImageFont.truetype(fp, fs)
             break
-    lines = textwrap.wrap(text, width=20)[:4]
+    lines = textwrap.wrap(text, width=22)[:3]
     lh = fs + 12
-    sy = (h - len(lines) * lh) // 2 if "Обложка" in sty else int(h * 0.72)
-    bg = (220, 38, 38, 220) if "Обложка" in sty else ((0, 92, 85, 220) if "Жарнама" in sty else (0, 0, 0, 185))
+    sy = int(h * 0.72) - (len(lines) * lh) // 2
     for i, ln in enumerate(lines):
         bb = draw.textbbox((0, 0), ln, font=font)
         tw = bb[2] - bb[0]
         x, y = (w - tw) // 2, sy + i * lh
-        draw.rounded_rectangle([x - 14, y - 6, x + tw + 14, y + fs + 6], radius=12, fill=bg)
-        draw.text((x, y), ln, font=font, fill=(255, 255, 255, 255))
-    img.save(out, "PNG")
+        draw.rounded_rectangle([x - 16, y - 8, x + tw + 16, y + fs + 8], radius=14, fill=(0, 0, 0, 195))
+        draw.text((x, y), ln, font=font, fill=(255, 220, 0, 255))
+    img.save(out_png, "PNG")
 
-def render_vid(cid, snap, txt):
+def build_multi_ai_video(cid, snap, topic):
     fld = f"tmp/{cid}"
-    out_mp4 = f"{fld}/final.mp4"
+    out_mp4 = f"{fld}/ai_studio_master.mp4"
     w, h = (1280, 720) if "YouTube" in snap["plat"] else (720, 1280)
-    sec = max(1.2, round(snap["dur"] / len(snap["files"]), 2))
-    eq = ",eq=contrast=1.08:saturation=1.25" if "Тренд" in snap["sty"] else (",eq=contrast=1.12:saturation=0.9" if "Кино" in snap["sty"] else "")
-    parts = []
     try:
-        for i, it in enumerate(snap["files"]):
-            pmp4 = f"{fld}/p_{i}.mp4"
-            if it["t"] == "p":
-                fr = int(sec * 30)
-                vf = f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(zoom+0.0015,1.15)':d={fr}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30{eq},format=yuv420p"
-                cmd = [FFMPEG, "-y", "-loop", "1", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", pmp4]
+        script_parts = generate_ai_script(topic, snap["dur"])
+        full_voice_text = " ".join(script_parts)
+
+        voice_mp3 = f"{fld}/voice.mp3"
+        generate_voiceover(full_voice_text, snap["voice"], voice_mp3)
+
+        num_parts = len(script_parts)
+        sec_per_part = max(2.0, round(snap["dur"] / num_parts, 2))
+        rendered_clips = []
+
+        for idx, part_text in enumerate(script_parts):
+            media = snap["files"][idx % len(snap["files"])]
+            raw_clip = f"{fld}/raw_{idx}.mp4"
+            sub_clip = f"{fld}/sub_{idx}.mp4"
+            sub_png = f"{fld}/png_{idx}.png"
+
+            if media["t"] == "p":
+                fr = int(sec_per_part * 30)
+                vf = f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(zoom+0.0018,1.18)':d={fr}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30,eq=contrast=1.08:saturation=1.2,format=yuv420p"
+                cmd = [FFMPEG, "-y", "-loop", "1", "-t", str(sec_per_part), "-i", media["p"], "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", raw_clip]
             else:
-                vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}{eq},fps=30,format=yuv420p"
-                if has_audio(it["p"]):
-                    cmd = [FFMPEG, "-y", "-t", str(sec), "-i", it["p"], "-vf", vf, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", pmp4]
-                else:
-                    cmd = [FFMPEG, "-y", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", pmp4]
+                vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},eq=contrast=1.08:saturation=1.2,fps=30,format=yuv420p"
+                cmd = [FFMPEG, "-y", "-t", str(sec_per_part), "-i", media["p"], "-vf", vf, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", raw_clip]
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            parts.append(pmp4)
+
+            make_sub_png(part_text, w, h, sub_png)
+            subprocess.run([FFMPEG, "-y", "-i", raw_clip, "-i", sub_png, "-filter_complex", "[0:v][1:v]overlay=0:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", sub_clip], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            rendered_clips.append(sub_clip)
+
         lst = f"{fld}/list.txt"
         with open(lst, "w") as f:
-            for p in parts: f.write(f"file '{os.path.abspath(p)}'\n")
-        mrg = f"{fld}/mrg.mp4"
-        subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", mrg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        cur = mrg
-        if snap["aud"] and os.path.exists(snap["aud"]):
-            wm = f"{fld}/wm.mp4"
-            subprocess.run([FFMPEG, "-y", "-i", cur, "-i", snap["aud"], "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", wm], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            cur = wm
-        c_txt = txt.strip()
-        if c_txt and c_txt != "-":
-            png = f"{fld}/ov.png"
-            make_png(c_txt, snap["sty"], w, h, png)
-            ovf = "[0:v][1:v]overlay=0:0:enable='between(t,0,3)'" if "Обложка" in snap["sty"] else "[0:v][1:v]overlay=0:0"
-            subprocess.run([FFMPEG, "-y", "-i", cur, "-i", png, "-filter_complex", ovf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-c:a", "copy", out_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        else:
-            out_mp4 = cur
+            for c in rendered_clips: f.write(f"file '{os.path.abspath(c)}'\n")
+
+        silent_vid = f"{fld}/silent.mp4"
+        subprocess.run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", silent_vid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+        subprocess.run([FFMPEG, "-y", "-i", silent_vid, "-i", voice_mp3, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", out_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
         with open(out_mp4, "rb") as vf:
-            mk = InlineKeyboardMarkup().add(InlineKeyboardButton("🔄 Жаңы видео жасоо", callback_data="rst"))
-            bot.send_video(cid, vf, caption=f"🎬 **Kesme AI Pro — Даяр!**\n📲 {snap['plat']} | ⏱ {snap['dur']} сек | 🎨 {snap['sty']}", reply_markup=mk, parse_mode="Markdown")
+            mk = InlineKeyboardMarkup().add(InlineKeyboardButton("🔄 Жаңы AI видео жасоо", callback_data="rst"))
+            bot.send_video(cid, vf, caption=f"🤖 **Мульти-AI Монтаж даяр!**\n\n📝 **AI Сценарий:**\n_{full_voice_text}_", reply_markup=mk, parse_mode="Markdown")
     except Exception as e:
-        bot.send_message(cid, f"⚠️ Ката: {e}\nКайра /start басыңыз.")
+        bot.send_message(cid, f"⚠️ Ката кетти: {e}\nКайра /start басыңыз.")
     finally:
         reset(cid)
 
@@ -95,34 +120,28 @@ def render_vid(cid, snap, txt):
 def start_cmd(m):
     reset(m.chat.id)
     mk = InlineKeyboardMarkup(row_width=2)
-    mk.add(InlineKeyboardButton("🎵 TikTok (9:16)", callback_data="pl_TikTok (9:16)"), InlineKeyboardButton("📸 Instagram (9:16)", callback_data="pl_Instagram Reels (9:16)"), InlineKeyboardButton("▶️ YouTube (16:9)", callback_data="pl_YouTube Влог (16:9)"), InlineKeyboardButton("📱 Статус (9:16)", callback_data="pl_Статус (9:16)"))
-    bot.send_message(m.chat.id, "👋 **Kesme AI Pro Studio!**\n\n1️⃣ **Платформаны тандаңыз:** 👇", reply_markup=mk, parse_mode="Markdown")
+    mk.add(InlineKeyboardButton("🎵 TikTok (9:16)", callback_data="pl_TikTok (9:16)"), InlineKeyboardButton("📸 Instagram (9:16)", callback_data="pl_Instagram Reels (9:16)"), InlineKeyboardButton("▶️ YouTube (16:9)", callback_data="pl_YouTube Влог (16:9)"))
+    bot.send_message(m.chat.id, "🤖 **Kesme Multi-AI Studio!**\n\n1️⃣ **Платформаны тандаңыз:** 👇", reply_markup=mk, parse_mode="Markdown")
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("pl_"))
 def cb_plat(c):
     cid = c.message.chat.id
     if cid not in orders: reset(cid)
     orders[cid]["plat"] = c.data[3:]
-    mk = InlineKeyboardMarkup(row_width=2)
-    mk.add(InlineKeyboardButton("⚡ 10 сек", callback_data="du_10"), InlineKeyboardButton("🔥 15 сек", callback_data="du_15"), InlineKeyboardButton("🎬 30 сек", callback_data="du_30"), InlineKeyboardButton("🎞 60 сек", callback_data="du_60"))
-    bot.answer_callback_query(c.id)
-    bot.edit_message_text(f"✅ Платформа: **{orders[cid]['plat']}**\n\n2️⃣ **Узактыгын тандаңыз:** 👇", cid, c.message.message_id, reply_markup=mk, parse_mode="Markdown")
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith("du_"))
-def cb_dur(c):
-    cid = c.message.chat.id
-    orders[cid]["dur"] = int(c.data[3:])
     mk = InlineKeyboardMarkup(row_width=1)
-    mk.add(InlineKeyboardButton("🔥 Тренд / Динамикалуу", callback_data="st_Тренд / Динамикалуу"), InlineKeyboardButton("🖼 Обложка + Тема (Башында жазуу)", callback_data="st_Обложка + Тема"), InlineKeyboardButton("🎬 Кино / Атмосфералык", callback_data="st_Кино / Атмосфералык"), InlineKeyboardButton("📢 Жарнама / Сатуу", callback_data="st_Жарнама / Сатуу"))
+    mk.add(
+        InlineKeyboardButton("👨 Эркек диктор үнү", callback_data="vc_ru-RU-DmitryNeural"),
+        InlineKeyboardButton("👩 Аял диктор үнү", callback_data="vc_ru-RU-SvetlanaNeural")
+    )
     bot.answer_callback_query(c.id)
-    bot.edit_message_text(f"✅ Узактыгы: **{orders[cid]['dur']} сек**\n\n3️⃣ **Монтаж стилин тандаңыз:** 👇", cid, c.message.message_id, reply_markup=mk, parse_mode="Markdown")
+    bot.edit_message_text("2️⃣ **AI диктордун үнүн тандаңыз:** 👇", cid, c.message.message_id, reply_markup=mk, parse_mode="Markdown")
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith("st_"))
-def cb_sty(c):
+@bot.callback_query_handler(func=lambda c: c.data.startswith("vc_"))
+def cb_voice(c):
     cid = c.message.chat.id
-    orders[cid]["sty"] = c.data[3:]
+    orders[cid]["voice"] = c.data[3:]
     bot.answer_callback_query(c.id)
-    bot.edit_message_text(f"📋 **Тандалды:** {orders[cid]['plat']} | {orders[cid]['dur']} сек | {orders[cid]['sty']}\n\n4️⃣ Эми **сүрөт же видеолорду** (жана кааласаңыз **музыка MP3**) жөнөтүңүз! 👇", cid, c.message.message_id, parse_mode="Markdown")
+    bot.edit_message_text("3️⃣ Эми **сүрөт же видеолорду** (1ден 6га чейин) жөнөтүңүз! 👇", cid, c.message.message_id, parse_mode="Markdown")
 
 @bot.message_handler(content_types=["photo", "video"])
 def on_media(m):
@@ -139,17 +158,7 @@ def on_media(m):
         p = f"tmp/{cid}/v_{idx}.mp4"
         with open(p, "wb") as f: f.write(bot.download_file(fi.file_path))
         orders[cid]["files"].append({"t": "v", "p": p})
-    bot.reply_to(m, f"📥 **{len(orders[cid]['files'])}-файл кабыл алынды!** Дагы кошуңуз же видеого жазыла турган **текстти** жөнөтүңүз (текст керек эмес болсо `-` деп жазыңыз):", parse_mode="Markdown")
-
-@bot.message_handler(content_types=["audio", "voice"])
-def on_audio(m):
-    cid = m.chat.id
-    if cid not in orders: reset(cid)
-    fid = m.audio.file_id if m.content_type == "audio" else m.voice.file_id
-    p = f"tmp/{cid}/bg.mp3"
-    with open(p, "wb") as f: f.write(bot.download_file(bot.get_file(fid).file_path))
-    orders[cid]["aud"] = p
-    bot.reply_to(m, "🎵 **Музыка кабыл алынды!** Эми видеого жазыла турган текстти жөнөтүңүз (же `-` деп жазыңыз):", parse_mode="Markdown")
+    bot.reply_to(m, f"📥 **{len(orders[cid]['files'])}-файл кабыл алынды!** Дагы кошуңуз же **видеонун темасын** жазыңыз (мисалы: *«Тоодогу эс алуу»* же *«Жаңы кроссовкалар жарнамасы»*):", parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: True)
 def on_txt(m):
@@ -158,9 +167,9 @@ def on_txt(m):
     if not o or not o["files"]:
         bot.send_message(cid, "⚠️ Адегенде **/start** басып, сүрөт же видео жөнөтүңүз!", parse_mode="Markdown")
         return
-    snap = {"plat": o["plat"], "dur": o["dur"], "sty": o["sty"], "files": list(o["files"]), "aud": o["aud"]}
-    bot.send_message(cid, f"🚀 **Монтаж башталды!** ({snap['dur']} сек, {snap['sty']})\n⏳ *15–25 секунд күтө туруңуз...*", parse_mode="Markdown")
-    threading.Thread(target=render_vid, args=(cid, snap, m.text)).start()
+    snap = {"plat": o["plat"], "dur": o["dur"], "voice": o["voice"], "files": list(o["files"])}
+    bot.send_message(cid, "🧠 **1-AI:** Сценарий жазып жатат...\n🎙 **2-AI:** Диктор үн кошуп жатат...\n🎬 **3-AI:** Видео монтаждалып жатат...\n\n⏳ *20–30 секунд күтө туруңуз...*", parse_mode="Markdown")
+    threading.Thread(target=build_multi_ai_video, args=(cid, snap, m.text)).start()
 
 @bot.callback_query_handler(func=lambda c: c.data == "rst")
 def cb_rst(c):
@@ -169,10 +178,11 @@ def cb_rst(c):
 
 @app.route("/")
 def index():
-    return "Kesme AI Pro Studio Live!"
+    return "Kesme Multi-AI Studio Live!"
 
 def run_srv():
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
 threading.Thread(target=run_srv).start()
 bot.infinity_polling()
+                
