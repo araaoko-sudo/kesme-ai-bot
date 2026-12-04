@@ -171,4 +171,8 @@ def cb_rst(c):
 def index():
     return "Kesme AI Pro Studio Live!"
 
+def run_srv():
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
+threading.Thread(target=run_srv).start()
+bot.infinity_polling()
