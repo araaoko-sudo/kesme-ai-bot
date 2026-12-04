@@ -5,3 +5,4 @@ imageio-ffmpeg
 edge-tts
 gTTS
 google-genai
+anthropic
