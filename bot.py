@@ -7,14 +7,13 @@ import imageio_ffmpeg
 import edge_tts
 from google import genai
 
-TOKEN = os.environ.get("BOT_TOKEN", "")
-GEMINI_KEY = os.environ.get("GEMINI_KEY", "")
-
+TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+GEMINI_KEY = os.environ.get("GEMINI_KEY", "").strip()
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
-ai_client = genai.Client(api_key=GEMINI_KEY)
+ai_client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
 orders = {}
 os.makedirs("tmp", exist_ok=True)
 
@@ -25,11 +24,13 @@ def reset(cid):
     orders[cid] = {"plat": "Instagram Reels (9:16)", "dur": 15, "voice": "ru-RU-DmitryNeural", "files": []}
 
 def generate_ai_script(topic, sec):
+    if not ai_client:
+        return [topic]
     prompt = (
         f"Сен кесипкөй Reels/TikTok сценаристсиң. Тема: '{topic}'. "
         f"Видеонун узактыгы: {sec} секунд. Текстти тема кайсы тилде болсо ошол тилде (кыргызча же орусча), "
-        f"кыска, эмоциялуу, 3 бөлүккө бөлүп жаз (1-бөлүк: Кызыктыруучу башталыш, 2-бөлүк: Негизги мааниси, 3-бөлүк: Жыйынтык/Чакырык). "
-        f"Жоопту ТАЗА JSON форматында гана бер: {{\"parts\": [\"1-сүйлөм\", \"2-сүйлөм\", \"3-сүйлөм\"]}}. Башка эч нерсе жазба."
+        f"кыска, эмоциялуу, 3 бөлүккө бөлүп жаз. "
+        f"Жоопту ТАЗА JSON форматында гана бер: {{\"parts\": [\"1-сүйлөм\", \"2-сүйлөм\", \"3-сүйлөм\"]}}."
     )
     try:
         resp = ai_client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -158,7 +159,7 @@ def on_media(m):
         p = f"tmp/{cid}/v_{idx}.mp4"
         with open(p, "wb") as f: f.write(bot.download_file(fi.file_path))
         orders[cid]["files"].append({"t": "v", "p": p})
-    bot.reply_to(m, f"📥 **{len(orders[cid]['files'])}-файл кабыл алынды!** Дагы кошуңуз же **видеонун темасын** жазыңыз (мисалы: *«Тоодогу эс алуу»* же *«Жаңы кроссовкалар жарнамасы»*):", parse_mode="Markdown")
+    bot.reply_to(m, f"📥 **{len(orders[cid]['files'])}-файл кабыл алынды!** Дагы кошуңуз же **видеонун темасын** жазыңыз (мисалы: *«Тоодогу эс алуу»*):", parse_mode="Markdown")
 
 @bot.message_handler(func=lambda m: True)
 def on_txt(m):
@@ -185,4 +186,4 @@ def run_srv():
 
 threading.Thread(target=run_srv).start()
 bot.infinity_polling()
-                
+    
