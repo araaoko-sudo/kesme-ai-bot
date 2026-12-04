@@ -1,6 +1,7 @@
 pyTelegramBotAPI
-flask
-imageio-ffmpeg
+Flask
 Pillow
+imageio-ffmpeg
 edge-tts
+gTTS
 google-genai
