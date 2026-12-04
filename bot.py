@@ -23,9 +23,9 @@ def init_order(cid):
         "plat": "Instagram Reels (9:16)",
         "dur": 15,
         "opts": {"voice": True, "sub": True, "montage": True, "cover": True},
-        "voice_mode": "ru-RU-DmitryNeural",  # же "ru-RU-SvetlanaNeural", же "custom"
+        "voice_mode": "ru-RU-DmitryNeural",
         "custom_voice": None,
-        "files": [],
+        "files": []
     }
 
 
@@ -33,7 +33,7 @@ def get_font(size):
     for fp in [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
     ]:
         if os.path.exists(fp):
             return ImageFont.truetype(fp, size)
@@ -44,7 +44,7 @@ def get_font(size):
 
 
 def clean_text_for_tts(text):
-    text = re.sub(r"[*_`#<>&\[\]{}|\\~]", " ", text)
+    text = re.sub(r"[*_`#<>&\[\]{}|\\~]", " ", str(text))
     text = re.sub(r"[^\w\s.,!?;:\-–—'\"«»()]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text if text else "Видео даяр"
@@ -54,8 +54,7 @@ def get_audio_duration(audio_path):
     res = subprocess.run([FFMPEG, "-i", audio_path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr or "")
     if m:
-        h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
-        return h * 3600 + mn * 60 + s
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
     return 15.0
 
 
@@ -66,7 +65,7 @@ def generate_ai_script(topic, sec):
     prompt = (
         f"Сен кесипкөй Reels/TikTok сценаристсиң. Тема: '{clean_topic}'. "
         f"Видеонун узактыгы: {sec} секунд. Текстти тема кайсы тилде болсо ошол тилде (кыргызча же орусча), "
-        f"кыска, эмоциялуу, 3 бөлүккө бөлүп жаз. Эмодзи (смайлик) колдонбо, таза текст гана жаз. "
+        f"кыска, эмоциялуу, 3 бөлүккө бөлүп жаз. Эмодзи колдонбо, таза текст жаз. "
         f"Жоопту ТАЗА JSON форматында гана бер: {{\"parts\": [\"1-сүйлөм\", \"2-сүйлөм\", \"3-сүйлөм\"]}}."
     )
     try:
@@ -141,7 +140,6 @@ def make_cover_jpg(media, title, w, h, job_dir):
     resample = getattr(Image, "Resampling", Image).LANCZOS
     base = ImageOps.fit(base, (w, h), method=resample).convert("RGBA")
 
-    # Төмөнкү бөлүгүн караңгылатуу (градиент)
     grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
     start_y = int(h * 0.30)
@@ -158,7 +156,6 @@ def make_cover_jpg(media, title, w, h, job_dir):
     lh = fs + 18
     sy = int(h * 0.65) - (len(lines) * lh) // 2
 
-    # Жогорку акцент сызыкчасы
     bar_w = int(w * 0.25)
     draw.rounded_rectangle([(w - bar_w) // 2, sy - 28, (w + bar_w) // 2, sy - 18], radius=5, fill=(255, 210, 0, 255))
 
@@ -181,7 +178,6 @@ def build_multi_ai_video(cid, snap, topic):
     w, h = (1280, 720) if "YouTube" in snap["plat"] else (720, 1280)
 
     try:
-        # 1. Эгер жалаң гана Үн (Диктор) тандалып, медиа жүктөлбөсө -> MP3 гана жөнөтүү
         if not snap["files"] and opts["voice"] and not opts["montage"] and not opts["cover"]:
             script_parts = generate_ai_script(topic, snap["dur"])
             full_text = " ".join(script_parts)
@@ -191,19 +187,15 @@ def build_multi_ai_video(cid, snap, topic):
                 bot.send_audio(cid, af, caption=f"🎙 AI Диктор даяр!\n\n📝 Текст:\n{full_text}")
             return
 
-        # 2. Обложка жасоо (тандалган болсо)
-        cover_path = None
         if opts["cover"] and snap["files"]:
             cover_path = make_cover_jpg(snap["files"][0], topic, w, h, job_dir)
             with open(cover_path, "rb") as cf:
                 bot.send_photo(cid, cf, caption=f"🖼 Обложка даяр!\n📌 Аталышы: {topic}")
-            # Эгер жалаң гана Обложка тандалса, ушул жерден бүтүрөбүз
             if not opts["montage"] and not opts["voice"] and not opts["sub"]:
                 mk = InlineKeyboardMarkup().add(InlineKeyboardButton("🔄 Жаңы долбоор", callback_data="rst"))
                 bot.send_message(cid, "✅ Тапшырма ийгиликтүү аткарылды!", reply_markup=mk)
                 return
 
-        # 3. Сценарий жана Үн даярдоо
         script_parts = generate_ai_script(topic, snap["dur"]) if (opts["voice"] or opts["sub"]) else [clean_text_for_tts(topic)]
         full_voice_text = " ".join(script_parts)
 
@@ -219,9 +211,7 @@ def build_multi_ai_video(cid, snap, topic):
             aud_dur = get_audio_duration(audio_path)
             total_dur = max(6.0, round(aud_dur + 0.5, 2))
 
-        # 4. Видео монтаж
-        num_clips = len(script_parts) if opts["sub"] else len(snap["files"])
-        num_clips = max(1, num_clips)
+        num_clips = max(1, len(script_parts) if opts["sub"] else len(snap["files"]))
         sec_per_part = max(2.0, round(total_dur / num_clips, 2))
         rendered_clips = []
 
@@ -231,12 +221,8 @@ def build_multi_ai_video(cid, snap, topic):
             final_clip = f"{job_dir}/clip_{idx}.mp4"
 
             fade_st = max(0.2, round(sec_per_part - 0.35, 2))
-            if opts["montage"]:
-                fade_fx = f",fade=t=in:st=0:d=0.35,fade=t=out:st={fade_st}:d=0.35"
-                color_fx = ",eq=contrast=1.08:saturation=1.2"
-            else:
-                fade_fx = ""
-                color_fx = ""
+            fade_fx = f",fade=t=in:st=0:d=0.35,fade=t=out:st={fade_st}:d=0.35" if opts["montage"] else ""
+            color_fx = ",eq=contrast=1.08:saturation=1.2" if opts["montage"] else ""
 
             if media["t"] == "p":
                 if opts["montage"]:
@@ -285,7 +271,6 @@ def build_multi_ai_video(cid, snap, topic):
         else:
             out_mp4 = silent_vid
 
-        # Тандалган кызматтардын тизмеси
         done_tags = []
         if opts["montage"]: done_tags.append("🎬 Про-Монтаж")
         if opts["voice"]: done_tags.append("🎙 Үн коштоо")
@@ -303,7 +288,6 @@ def build_multi_ai_video(cid, snap, topic):
     except Exception as e:
         bot.send_message(cid, f"⚠️ Ката кетти: {e}\nКайра /start басыңыз.")
     finally:
-        # Убактылуу файлдарды тазалоо
         shutil.rmtree(job_dir, ignore_errors=True)
         for f_item in snap.get("files", []):
             if os.path.exists(f_item["p"]):
@@ -323,7 +307,7 @@ def build_options_kb(opts):
         InlineKeyboardButton(f"{mark('montage')} 🎬 Про-Монтаж (Эффект + Өтүү)", callback_data="tg_montage"),
         InlineKeyboardButton(f"{mark('cover')} 🖼 Обложка (Cover жасоо)", callback_data="tg_cover"),
         InlineKeyboardButton("🔥 Төртөөнү тең тандоо", callback_data="tg_all"),
-        InlineKeyboardButton("➡️ Улантуу (Даяр)", callback_data="tg_done"),
+        InlineKeyboardButton("➡️ Улантуу (Даяр)", callback_data="tg_done")
     )
     return mk
 
@@ -335,7 +319,7 @@ def start_cmd(m):
     mk.add(
         InlineKeyboardButton("🎵 TikTok (9:16)", callback_data="pl_TikTok (9:16)"),
         InlineKeyboardButton("📸 Instagram (9:16)", callback_data="pl_Instagram Reels (9:16)"),
-        InlineKeyboardButton("▶️ YouTube (16:9)", callback_data="pl_YouTube Влог (16:9)"),
+        InlineKeyboardButton("▶️ YouTube (16:9)", callback_data="pl_YouTube Влог (16:9)")
     )
     bot.send_message(m.chat.id, "🤖 **Kesme Multi-AI Studio!**\n\n1️⃣ **Платформаны тандаңыз:** 👇", reply_markup=mk, parse_mode="Markdown")
 
@@ -373,7 +357,7 @@ def cb_toggle(c):
             mk.add(
                 InlineKeyboardButton("👨 AI Эркек диктор", callback_data="vc_ru-RU-DmitryNeural"),
                 InlineKeyboardButton("👩 AI Аял диктор", callback_data="vc_ru-RU-SvetlanaNeural"),
-                InlineKeyboardButton("🎤 Өз үнүмдү кошом (Диктофон)", callback_data="vc_custom"),
+                InlineKeyboardButton("🎤 Өз үнүмдү кошом (Диктофон)", callback_data="vc_custom")
             )
             bot.edit_message_text("3️⃣ **Үн коштоо түрүн тандаңыз:** 👇", cid, c.message.message_id, reply_markup=mk, parse_mode="Markdown")
         else:
@@ -412,53 +396,4 @@ def on_voice_msg(m):
     orders[cid]["custom_voice"] = p
     orders[cid]["voice_mode"] = "custom"
     orders[cid]["opts"]["voice"] = True
-    bot.reply_to(m, "🎤 **Сиздин үнүңүз кабыл алынды!** Эми сүрөт/видео жөнөтүңүз же даяр болсо **темасын (аталышын)** жазыңыз:", parse_mode="Markdown")
-
-
-@bot.message_handler(content_types=["photo", "video"])
-def on_media(m):
-    cid = m.chat.id
-    if cid not in orders: init_order(cid)
-    if len(orders[cid]["files"]) >= 8:
-        bot.reply_to(m, "⚠️ Эң көп дегенде 8 файл жүктөй аласыз. Эми **теманы (аталышын)** жазыңыз!")
-        return
-    idx = len(orders[cid]["files"]) + 1
-    ts = int(time.time())
-    if m.content_type == "photo":
-        fi = bot.get_file(m.photo[-1].file_id)
-        p = f"tmp/m_{cid}_{ts}_{idx}.jpg"
-        with open(p, "wb") as f: f.write(bot.download_file(fi.file_path))
-        orders[cid]["files"].append({"t": "p", "p": p})
-    else:
-        fi = bot.get_file(m.video.file_id)
-        p = f"tmp/m_{cid}_{ts}_{idx}.mp4"
-        with open(p, "wb") as f: f.write(bot.download_file(fi.file_path))
-        orders[cid]["files"].append({"t": "v", "p": p})
-    bot.reply_to(m, f"📥 **{len(orders[cid]['files'])}-файл кабыл алынды!** Дагы кошуңуз же **темасын (аталышын)** жазыңыз (мисалы: *«Тоодогу эс алуу»*):", parse_mode="Markdown")
-
-
-@bot.message_handler(func=lambda m: True)
-def on_txt(m):
-    cid = m.chat.id
-    o = orders.get(cid)
-    if not o:
-        bot.send_message(cid, "⚠️ Адегенде **/start** басыңыз!", parse_mode="Markdown")
-        return
-
-    opts = o["opts"]
-    if opts["voice"] and o["voice_mode"] == "custom" and not o["custom_voice"]:
-        bot.send_message(cid, "🎤 Сиз «Өз үнүм» тандадыңыз — адегенде **үн билдирүү (голосовое)** жөнөтүңүз!", parse_mode="Markdown")
-        return
-
-    only_voice = opts["voice"] and not opts["montage"] and not opts["sub"] and not opts["cover"]
-    if not o["files"] and not only_voice:
-        bot.send_message(cid, "⚠️ Адегенде сүрөт же видео жөнөтүңүз (же **/start** басыңыз)!", parse_mode="Markdown")
-        return
-
-    snap = {
-        "plat": o["plat"],
-        "dur": o["dur"],
-        "opts": dict(o["opts"]),
-        "voice_mode": o["voice_mode"],
-        "custom_voice": o["custom_voice"],
-                 
+    bot.reply_to(m, "🎤 **Сиздин үнүңүз кабыл алынды!** Эми сүрөт/видео жөнөтүңүз же даяр болсо **темасын (аталышын)** жазыңыз:"
