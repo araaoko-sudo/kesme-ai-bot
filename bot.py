@@ -18,6 +18,10 @@ def reset(cid):
     os.makedirs(p, exist_ok=True)
     orders[cid] = {"plat": "Instagram Reels (9:16)", "dur": 15, "sty": "Тренд", "files": [], "aud": None}
 
+def has_audio(path):
+    res = subprocess.run([FFMPEG, "-i", path], capture_output=True, text=True)
+    return "Audio:" in res.stderr
+
 def make_png(text, sty, w, h, out):
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -52,10 +56,13 @@ def render_vid(cid, snap, txt):
             if it["t"] == "p":
                 fr = int(sec * 30)
                 vf = f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(zoom+0.0015,1.15)':d={fr}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=30{eq},format=yuv420p"
-                cmd = [FFMPEG, "-y", "-loop", "1", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-shortest", pmp4]
+                cmd = [FFMPEG, "-y", "-loop", "1", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", pmp4]
             else:
                 vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}{eq},fps=30,format=yuv420p"
-                cmd = [FFMPEG, "-y", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-map", "0:v:0", "-map", "0:a?:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-shortest", pmp4]
+                if has_audio(it["p"]):
+                    cmd = [FFMPEG, "-y", "-t", str(sec), "-i", it["p"], "-vf", vf, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", pmp4]
+                else:
+                    cmd = [FFMPEG, "-y", "-t", str(sec), "-i", it["p"], "-f", "lavfi", "-t", str(sec), "-i", "anullsrc=r=44100:cl=stereo", "-vf", vf, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", pmp4]
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             parts.append(pmp4)
         lst = f"{fld}/list.txt"
@@ -164,10 +171,4 @@ def cb_rst(c):
 def index():
     return "Kesme AI Pro Studio Live!"
 
-def run_srv():
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 
-if __name__ == "__main__":
-    threading.Thread(target=run_srv).start()
-    bot.infinity_polling()
-                
