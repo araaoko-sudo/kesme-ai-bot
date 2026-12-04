@@ -19,10 +19,12 @@ user_orders = {}
 TEMP_DIR = "temp_media"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
+
 def get_user_folder(chat_id):
     folder = os.path.join(TEMP_DIR, str(chat_id))
     os.makedirs(folder, exist_ok=True)
     return folder
+
 
 def reset_order(chat_id):
     folder = os.path.join(TEMP_DIR, str(chat_id))
@@ -33,8 +35,9 @@ def reset_order(chat_id):
         "duration": 15,
         "style": "Тренд / Динамикалуу",
         "files": [],
-        "audio": None
+        "audio": None,
     }
+
 
 def create_overlay(text, style, width, height, output_png):
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -44,7 +47,7 @@ def create_overlay(text, style, width, height, output_png):
     font = None
     for font_path in [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ]:
         if os.path.exists(font_path):
             font = ImageFont.truetype(font_path, font_size)
@@ -76,11 +79,12 @@ def create_overlay(text, style, width, height, output_png):
         draw.rounded_rectangle(
             [x - pad, y - 8, x + text_w + pad, y + font_size + 8],
             radius=14,
-            fill=bg_color
+            fill=bg_color,
         )
         draw.text((x, y), line, font=font, fill=(255, 255, 255, 255))
 
     img.save(output_png, "PNG")
+
 
 def process_video_task(chat_id, order_snapshot, user_text):
     folder = get_user_folder(chat_id)
@@ -130,7 +134,7 @@ def process_video_task(chat_id, order_snapshot, user_text):
                     "-f", "lavfi", "-t", str(per_clip_sec), "-i", "anullsrc=r=44100:cl=stereo",
                     "-vf", vf_filter,
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
-                    "-c:a", "aac", "-shortest", part_mp4
+                    "-c:a", "aac", "-shortest", part_mp4,
                 ]
             else:
                 vf_filter = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}{color_effect},fps=30,format=yuv420p"
@@ -141,7 +145,7 @@ def process_video_task(chat_id, order_snapshot, user_text):
                     "-vf", vf_filter,
                     "-map", "0:v:0", "-map", "0:a?:0", "-map", "1:a:0",
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
-                    "-c:a", "aac", "-shortest", part_mp4
+                    "-c:a", "aac", "-shortest", part_mp4,
                 ]
 
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
@@ -153,19 +157,26 @@ def process_video_task(chat_id, order_snapshot, user_text):
                 f.write(f"file '{os.path.abspath(p)}'\n")
 
         merged_mp4 = os.path.join(folder, "merged.mp4")
-        subprocess.run([
-            FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0",
-            "-i", concat_txt, "-c", "copy", merged_mp4
-        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        subprocess.run(
+            [FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", merged_mp4],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
 
         current_video = merged_mp4
         if audio_path and os.path.exists(audio_path):
             with_music_mp4 = os.path.join(folder, "with_music.mp4")
-            subprocess.run([
-                FFMPEG_EXE, "-y", "-i", current_video, "-i", audio_path,
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-shortest", with_music_mp4
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            subprocess.run(
+                [
+                    FFMPEG_EXE, "-y", "-i", current_video, "-i", audio_path,
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-c:a", "aac", "-shortest", with_music_mp4,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
             current_video = with_music_mp4
 
         clean_text = user_text.strip()
@@ -177,12 +188,17 @@ def process_video_task(chat_id, order_snapshot, user_text):
             else:
                 overlay_filter = "[0:v][1:v]overlay=0:0"
 
-            subprocess.run([
-                FFMPEG_EXE, "-y", "-i", current_video, "-i", sub_png,
-                "-filter_complex", overlay_filter,
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
-                "-c:a", "copy", output_path
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            subprocess.run(
+                [
+                    FFMPEG_EXE, "-y", "-i", current_video, "-i", sub_png,
+                    "-filter_complex", overlay_filter,
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                    "-c:a", "copy", output_path,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
         else:
             output_path = current_video
 
@@ -202,7 +218,7 @@ def process_video_task(chat_id, order_snapshot, user_text):
                     f"💬 **Текст:** {clean_text}"
                 ),
                 reply_markup=markup,
-                parse_mode="Markdown"
+                parse_mode="Markdown",
             )
 
     except Exception as e:
@@ -210,7 +226,8 @@ def process_video_task(chat_id, order_snapshot, user_text):
     finally:
         reset_order(chat_id)
 
-@bot.message_handler(commands=['start'])
+
+@bot.message_handler(commands=["start"])
 def send_welcome(message):
     reset_order(message.chat.id)
     markup = InlineKeyboardMarkup(row_width=2)
@@ -218,7 +235,7 @@ def send_welcome(message):
         InlineKeyboardButton("🎵 TikTok (9:16)", callback_data="plat_TikTok (9:16)"),
         InlineKeyboardButton("📸 Instagram Reels (9:16)", callback_data="plat_Instagram Reels (9:16)"),
         InlineKeyboardButton("▶️ YouTube Влог (16:9)", callback_data="plat_YouTube Влог (16:9)"),
-        InlineKeyboardButton("📱 Статус / Shorts (9:16)", callback_data="plat_Статус / Shorts (9:16)")
+        InlineKeyboardButton("📱 Статус / Shorts (9:16)", callback_data="plat_Статус / Shorts (9:16)"),
     )
 
     bot.send_message(
@@ -226,8 +243,9 @@ def send_welcome(message):
         "👋 **Салам! Kesme AI Pro Studio ботуна кош келиңиз!**\n\n"
         "1️⃣ **Видео кайсы социалдык тармак үчүн даярдалат?** Тандаңыз 👇",
         reply_markup=markup,
-        parse_mode="Markdown"
+        parse_mode="Markdown",
     )
+
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("plat_"))
 def choose_platform(call):
@@ -243,23 +261,16 @@ def choose_platform(call):
         InlineKeyboardButton("⚡ 10 секунд (Кыска)", callback_data="dur_10"),
         InlineKeyboardButton("🔥 15 секунд (Тренд)", callback_data="dur_15"),
         InlineKeyboardButton("🎬 30 секунд (Орточо)", callback_data="dur_30"),
-        InlineKeyboardButton("🎞 60 секунд (Толук)", callback_data="dur_60")
+        InlineKeyboardButton("🎞 60 секунд (Толук)", callback_data="dur_60"),
     )
 
     bot.answer_callback_query(call.id)
     bot.edit_message_text(
         chat_id=chat_id,
         message_id=call.message.message_id,
-        text=(
-            f"✅ Платформа: **{chosen_plat}**\n\n"
-            f"2️⃣ **Даяр видео канча секунд болушу керек?** Тандаңыз 👇"
-        ),
+        text=f"✅ Платформа: **{chosen_plat}**\n\n2️⃣ **Даяр видео канча секунд болушу керек?** Тандаңыз 👇",
         reply_markup=markup,
-        parse_mode="Markdown"
+        parse_mode="Markdown",
     )
 
-@bot.callback_query_handler(func=lambda call: call.data.startswith("dur_"))
-def choose_duration(call):
-    chat_id = call.message.chat.id
-    chosen_dur = int(call.data.replace("dur_", ""))
-        
+
